@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#2947a9">
+<title>معهد طريق النجاح</title>
+<style>
+:root{color-scheme:light;--bg:#f3f6fb;--card:#fff;--ink:#17233d;--muted:#56627a;--line:#cdd7ea;--main:#2947a9;--on:#fff;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101728;--card:#19233a;--ink:#eef2fb;--muted:#a9b5ce;--line:#33415f;--main:#9db4ff;--on:#101728;--bad:#ff9c94}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Noto Naskh Arabic",Tahoma,sans-serif}
+main{max-width:560px;margin:auto;padding:16px}
+h1{margin:0;font-size:1.6rem}h2{font-size:1.15rem;margin:22px 0 8px}h3{font-size:1rem;margin:16px 0 6px}
+button,input,select{font:inherit;border:1px solid var(--line);border-radius:6px;padding:8px 10px;background:var(--card);color:var(--ink);max-width:100%}
+button{cursor:pointer}button.go{background:var(--main);color:var(--on);border-color:var(--main)}
+.form{display:grid;gap:8px}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--card);border-bottom:1px solid var(--line);padding:10px}
+.row input[type=number]{width:100px}
+.note{color:var(--muted);font-size:.85rem}.bad{color:var(--bad)}
+#msg{position:sticky;bottom:0;background:var(--bg);padding:8px 0;min-height:2em}
+:focus-visible{outline:3px solid var(--main)}
+</style>
+</head>
+<body>
+<main>
+<h1>معهد طريق النجاح</h1>
+<div id="alert" role="alert"></div>
+<div id="view">جارٍ التحميل…</div>
+<p id="msg" role="status"></p>
+</main>
+<script type="module">
+const config={
+  apiKey:"AIzaSyCBpOaB9suNpkJ9Qc6XZLCf1vhvPMEK2To",
+  authDomain:"tari-aef4f.firebaseapp.com",
+  projectId:"tari-aef4f",
+  appId:"1:176898777659:web:98f45aa70ec9a3f35e721e"
+};
+import {initializeApp,deleteApp} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import {getFirestore,doc,getDoc,getDocs,setDoc,addDoc,deleteDoc,onSnapshot,collection,query,where} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
+
+const app=initializeApp(config), auth=getAuth(app), db=getFirestore(app);
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const view=$("#view");
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const say=(t,bad)=>{$("#msg").textContent=t;$("#msg").className=bad?"bad":""};
+const email=u=>u.trim().toLowerCase()+"@tareeq.app";
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const fmt=d=>new Date(d+"T12:00").toLocaleDateString("ar",{weekday:"long",day:"numeric",month:"long"});
+const list=async(name,...filters)=>(await getDocs(query(collection(db,name),...filters))).docs.map(d=>({id:d.id,...d.data()}));
+const byName=(a,b)=>a.name.localeCompare(b.name,"ar");
+const opts=(items,sel)=>items.map(([v,t])=>`<option value="${esc(v)}" ${v===sel?"selected":""}>${esc(t)}</option>`).join("");
+
+let user, me, day=iso(new Date()), month=day.slice(0,7), cls="", child="";
+
+// يعرض الأخطاء للمستخدم بدل تجاهلها
+const run=fn=>async(...a)=>{try{await fn(...a)}catch(e){console.error(e);say("لم تنجح العملية. تأكد من الإنترنت ومن صلاحياتك. ("+(e.code||e.message)+")",true)}};
+const on=(sel,fn,ev="click")=>$$(sel).forEach(el=>el.addEventListener(ev,run(async()=>{
+  if(el.tagName==="BUTTON")el.disabled=true;
+  try{await fn(el)}finally{el.disabled=false}
+})));
+const header=()=>`<div class="row"><span>${esc(me.name)}</span><button id="out">تسجيل الخروج</button></div>`;
+const bindOut=()=>on("#out",()=>signOut(auth));
+
+onAuthStateChanged(auth,run(async u=>{
+  user=u; say(""); stopWatching();
+  if(!u)return login();
+  const snap=await getDoc(doc(db,"users",u.uid));
+  if(!snap.exists()){await signOut(auth);return say("هذا الحساب غير مفعّل. راجع الإدارة.",true)}
+  me=snap.data(); cls=""; child="";
+  await ({admin,teacher,parent}[me.role])();
+}));
+
+function login(){
+  view.innerHTML=`<h2>تسجيل الدخول</h2><div class="form">
+  <input id="u" placeholder="اسم المستخدم" aria-label="اسم المستخدم" autocapitalize="none" autocomplete="username">
+  <input id="p" type="password" placeholder="كلمة المرور" aria-label="كلمة المرور" autocomplete="current-password">
+  <button class="go" id="in">دخول</button></div>`;
+  on("#in",async()=>{
+    say("جارٍ الدخول…");
+    try{await signInWithEmailAndPassword(auth,email($("#u").value),$("#p").value)}
+    catch{say("اسم المستخدم أو كلمة المرور غير صحيحة، أو لا يوجد اتصال.",true)}
+  });
+}
+
+/* ---------- التقرير الشهري ---------- */
+function report(records){
+  const m=records.filter(r=>r.date.startsWith(month)).sort((a,b)=>b.date.localeCompare(a.date));
+  const subs={};
+  m.filter(r=>r.type==="mark").forEach(r=>{const s=subs[r.subj]??={val:0,max:0};s.val+=r.val;s.max+=r.max});
+  const n=x=>+x.toFixed(2);
+  return `<div class="row"><span>أيام الغياب</span><span>${m.filter(r=>r.type==="abs").length}</span></div>
+  <h3>محصلة المواد</h3>`+(Object.entries(subs).map(([k,s])=>`<div class="row"><span>${esc(k)}</span><span>${n(s.val)} من ${n(s.max)} (${(s.val/s.max*100).toFixed(1)}%)</span></div>`).join("")||`<p class="note">لا توجد علامات في هذا الشهر.</p>`)+
+  `<h3>التفاصيل</h3>`+(m.map(r=>`<div class="row"><span class="${r.type==="abs"?"bad":""}">${r.type==="abs"?"غياب":`${esc(r.subj)}، ${esc(r.test)}: ${r.val} من ${r.max}`}</span><span class="note">${fmt(r.date)}</span></div>`).join("")||`<p class="note">لا يوجد سجل.</p>`);
+}
+const monthPick=()=>`<div class="form"><label>الشهر <input type="month" id="month" value="${month}"></label></div>`;
+
+/* ---------- برنامج الدوام ---------- */
+const DAYS=["السبت","الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة"];
+let schCls="";
+
+/* ---------- الإشعارات ---------- */
+let watching={};
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(console.error);
+function stopWatching(){Object.values(watching).forEach(stop=>stop());watching={};$("#alert").innerHTML=""}
+async function notify(title,body){
+  if(!("Notification" in window)||Notification.permission!=="granted")return;
+  try{const reg=await navigator.serviceWorker.ready;await reg.showNotification(title,{body,icon:"icon-192.png",dir:"rtl",lang:"ar"})}
+  catch(e){console.error(e)}
+}
+function watch(classes,again){
+  classes.forEach(c=>{
+    if(watching[c])return;
+    const key=`seen_${user.uid}_${c}`;
+    watching[c]=onSnapshot(doc(db,"schedules",encodeURIComponent(c)),snap=>{
+      const data=snap.data();
+      if(!data?.stamp||snap.metadata.fromCache||localStorage.getItem(key)===String(data.stamp))return;
+      localStorage.setItem(key,data.stamp);
+      const text=data.note||"تم تعديل برنامج الدوام الأسبوعي";
+      $("#alert").innerHTML=`<div class="row"><span><strong>تحديث ${esc(c)}:</strong> ${esc(text)}</span><button id="seeUpdate">عرض</button></div>`;
+      $("#seeUpdate").onclick=run(async()=>{schCls=c;$("#alert").innerHTML="";await again()});
+      notify("تحديث برنامج "+c,text);
+    },console.error);
+  });
+}
+async function addSchedule(classes,editable,again){
+  classes=[...new Set(classes.filter(Boolean))];
+  if(!classes.length)return;
+  if(!classes.includes(schCls))schCls=classes[0];
+  const ref=doc(db,"schedules",encodeURIComponent(schCls));
+  let data={};
+  try{const s=await getDoc(ref);if(s.exists())data=s.data()}
+  catch(e){console.error(e);return say("تعذر تحميل برنامج الدوام. تأكد من نشر قواعد الحماية الجديدة.",true)}
+  const d=data.days||{}, off=data.off||["الجمعة"];
+  const area='rows="2" style="width:100%;font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px"';
+  const rows=DAYS.map((n,i)=>editable
+    ?`<div><label><input type="checkbox" class="work" data-i="${i}" ${off.includes(n)?"":"checked"}> ${n} (يوم دوام)</label><textarea class="sd" data-i="${i}" aria-label="حصص ${n}" ${area}>${esc(d[n])}</textarea></div>`
+    :`<div class="row"><strong>${n}</strong><span style="white-space:pre-line">${off.includes(n)?"عطلة":esc(d[n]||"لم تُضف الحصص")}</span></div>`).join("");
+  const askBtn=!editable&&"Notification" in window&&Notification.permission==="default";
+  view.firstElementChild.insertAdjacentHTML("afterend",`<section><h2>برنامج الدوام الأسبوعي</h2>
+  <div class="form"><select id="schCls" aria-label="شعبة البرنامج">${opts(classes.map(c=>[c,c]),schCls)}</select></div>
+  ${askBtn?'<p><button id="allow">تفعيل الإشعارات</button></p>':""}
+  ${data.note?`<p class="row"><span><strong>تنبيه:</strong> ${esc(data.note)}</span></p>`:""}
+  ${data.updated?`<p class="note">آخر تعديل: ${fmt(data.updated)}</p>`:""}
+  <div class="form">${rows}${editable?`<label>نص التحديث (يظهر للطلاب ويُرسل كإشعار)<textarea id="note" ${area}>${esc(data.note)}</textarea></label><button class="go" id="saveSch">حفظ ونشر التحديث</button>`:""}</div></section>`);
+  if(!editable)watch(classes,again);
+  on("#allow",async el=>{const p=await Notification.requestPermission();el.remove();say(p==="granted"?"تم تفعيل الإشعارات.":"لم يتم السماح بالإشعارات.",p!=="granted")});
+  on("#schCls",async el=>{schCls=el.value;await again()},"change");
+  on("#saveSch",async()=>{
+    const days={};$$(".sd").forEach(t=>days[DAYS[t.dataset.i]]=t.value.trim());
+    const off=$$(".work").filter(x=>!x.checked).map(x=>DAYS[x.dataset.i]);
+    await setDoc(ref,{days,off,note:$("#note").value.trim(),stamp:Date.now(),updated:iso(new Date())});await again();say("تم حفظ البرنامج.");
+  });
+}
+
+/* ---------- ولي الأمر ---------- */
+async function parent(){
+  const snaps=await Promise.all((me.children||[]).map(id=>getDoc(doc(db,"students",id))));
+  const kids=snaps.filter(s=>s.exists()).map(s=>({id:s.id,...s.data()}));
+  if(!kids.some(k=>k.id===child))child=kids[0]?.id||"";
+  const records=child?await list("records",where("sid","==",child)):[];
+  view.innerHTML=header()+(child?`<h2>التقرير الشهري</h2><div class="form"><select id="child" aria-label="الطالب">${opts(kids.map(k=>[k.id,k.name]),child)}</select></div>${monthPick()}${report(records)}`:`<p>لا يوجد طلاب مرتبطون بحسابك. راجع الإدارة.</p>`);
+  bindOut();
+  on("#child",async el=>{child=el.value;await parent()},"change");
+  on("#month",async el=>{month=el.value||month;await parent()},"change");
+  await addSchedule(kids.map(k=>k.cls),false,parent);
+}
+
+/* ---------- المدرس ---------- */
+async function teacher(){
+  const classes=me.classes||[];
+  if(!classes.includes(cls))cls=classes[0]||"";
+  if(!cls){view.innerHTML=header()+"<p>لم تُحدد لك شعبة. راجع الإدارة.</p>";return bindOut()}
+  const [students,today]=await Promise.all([
+    list("students",where("cls","==",cls)),
+    list("records",where("cls","==",cls),where("date","==",day))]);
+  students.sort(byName);
+  const absent=new Set(today.filter(r=>r.type==="abs").map(r=>r.sid));
+  const mine=today.filter(r=>r.type==="mark"&&r.by===user.uid);
+  const nameOf=id=>students.find(s=>s.id===id)?.name||"";
+  view.innerHTML=header()+`<div class="form">
+  <select id="cls" aria-label="الشعبة">${opts(classes.map(c=>[c,c]),cls)}</select>
+  <label>التاريخ <input type="date" id="day" value="${day}"></label></div>
+  <h2>غياب ${fmt(day)}</h2>`+students.map(s=>`<label class="row"><span>${esc(s.name)}</span><span><input type="checkbox" class="abs" value="${s.id}" ${absent.has(s.id)?"checked":""}> غائب</span></label>`).join("")+
+  `<p><button class="go" id="saveAbs">حفظ الغياب</button></p>
+  <h2>العلامات</h2><div class="form">
+  <input id="subj" placeholder="اسم المادة" aria-label="اسم المادة">
+  <input id="test" placeholder="اسم الاختبار (مذاكرة، شفهي…)" aria-label="اسم الاختبار">
+  <input id="max" type="number" min="1" step="any" placeholder="العلامة العظمى" aria-label="العلامة العظمى"></div>`+
+  students.map(s=>`<div class="row"><span>${esc(s.name)}</span><input type="number" min="0" step="any" class="mark" data-id="${s.id}" placeholder="العلامة" aria-label="علامة ${esc(s.name)}"></div>`).join("")+
+  `<p><button class="go" id="saveMarks">حفظ العلامات</button></p>
+  <h3>علاماتك المسجلة بهذا التاريخ</h3>`+mine.map(r=>`<div class="row"><span>${esc(nameOf(r.sid))}، ${esc(r.subj)}، ${esc(r.test)}: ${r.val} من ${r.max}</span><button class="del" data-id="${esc(r.id)}">حذف</button></div>`).join("");
+  bindOut();
+  on("#cls",async el=>{cls=el.value;await teacher()},"change");
+  on("#day",async el=>{day=el.value||day;await teacher()},"change");
+  on("#saveAbs",async()=>{
+    await Promise.all($$(".abs").map(box=>{
+      const ref=doc(db,"records",`${box.value}_${day}_abs`);
+      if(box.checked)return setDoc(ref,{type:"abs",sid:box.value,cls,date:day,by:user.uid});
+      if(absent.has(box.value))return deleteDoc(ref);
+    }));
+    await teacher(); say("تم حفظ الغياب.");
+  });
+  on("#saveMarks",async()=>{
+    const subj=$("#subj").value.trim(), test=$("#test").value.trim(), max=+$("#max").value;
+    const filled=$$(".mark").filter(x=>x.value!=="");
+    if(!subj||!test||!(max>0)||!filled.length)return say("أكمل المادة والاختبار والعلامة العظمى وعلامة واحدة على الأقل.",true);
+    if(filled.some(x=>+x.value<0||+x.value>max))return say("العلامة يجب أن تكون بين 0 و"+max+".",true);
+    // نفس الطالب والمادة والاختبار واليوم = تعديل وليس تكراراً
+    await Promise.all(filled.map(x=>setDoc(doc(db,"records",[x.dataset.id,day,user.uid,encodeURIComponent(subj),encodeURIComponent(test)].join("_")),
+      {type:"mark",sid:x.dataset.id,cls,date:day,by:user.uid,subj,test,max,val:+x.value})));
+    await teacher(); say("تم حفظ العلامات.");
+  });
+  on(".del",async el=>{if(confirm("حذف هذه العلامة؟")){await deleteDoc(doc(db,"records",el.dataset.id));await teacher();say("تم الحذف.")}});
+  await addSchedule(classes,false,teacher);
+}
+
+/* ---------- الإدارة ---------- */
+async function admin(){
+  const [students,users]=await Promise.all([list("students"),list("users")]);
+  students.sort(byName); users.sort(byName);
+  const roles={admin:"إدارة",teacher:"مدرس",parent:"ولي أمر"};
+  const records=child?await list("records",where("sid","==",child)):[];
+  view.innerHTML=header()+`<h2>إضافة طالب</h2><div class="form">
+  <input id="sn" placeholder="اسم الطالب" aria-label="اسم الطالب"><input id="sc" placeholder="الشعبة" aria-label="الشعبة">
+  <button class="go" id="addS">إضافة الطالب</button></div>
+  <h2>إضافة حساب</h2><div class="form">
+  <select id="role" aria-label="نوع الحساب">${opts([["parent","ولي أمر"],["teacher","مدرس"]])}</select>
+  <input id="an" placeholder="الاسم الكامل" aria-label="الاسم الكامل">
+  <input id="au" placeholder="اسم المستخدم (أحرف إنكليزية أو أرقام)" aria-label="اسم المستخدم" autocapitalize="none">
+  <input id="ap" placeholder="كلمة المرور (6 على الأقل)" aria-label="كلمة المرور">
+  <input id="ac" placeholder="شعب المدرس، مفصولة بفاصلة" aria-label="شعب المدرس">
+  <label>أبناء ولي الأمر<select id="ak" multiple size="6" style="width:100%">${opts(students.map(s=>[s.id,s.name+" - "+s.cls]))}</select></label>
+  <button class="go" id="addU">إنشاء الحساب</button></div>
+  <h2>التقرير الشهري</h2><div class="form"><select id="child" aria-label="الطالب">${opts([["","اختر طالباً"],...students.map(s=>[s.id,s.name])],child)}</select></div>
+  ${child?monthPick()+report(records):""}
+  <h2>الطلاب (${students.length})</h2>`+students.map(s=>`<div class="row"><span>${esc(s.name)} <span class="note">${esc(s.cls)}</span></span><button class="delS" data-id="${s.id}">حذف</button></div>`).join("")+
+  `<h2>الحسابات</h2>`+users.filter(u=>u.role!=="admin").map(u=>`<div class="row"><span>${esc(u.name)} <span class="note">${roles[u.role]}، ${esc(u.username)}</span></span><button class="delU" data-id="${u.id}">إيقاف</button></div>`).join("");
+  bindOut();
+  on("#child",async el=>{child=el.value;await admin()},"change");
+  on("#month",async el=>{month=el.value||month;await admin()},"change");
+  await addSchedule(students.map(x=>x.cls),true,admin);
+  on("#addS",async()=>{
+    const name=$("#sn").value.trim(), c=$("#sc").value.trim();
+    if(!name||!c)return say("اكتب اسم الطالب والشعبة.",true);
+    await addDoc(collection(db,"students"),{name,cls:c}); await admin(); say("تمت إضافة الطالب.");
+  });
+  on("#addU",async()=>{
+    const role=$("#role").value, name=$("#an").value.trim(), username=$("#au").value.trim().toLowerCase(), pass=$("#ap").value;
+    const classes=$("#ac").value.split(/[,،]/).map(x=>x.trim()).filter(Boolean);
+    const children=[...$("#ak").selectedOptions].map(o=>o.value);
+    if(!name||!/^[a-z0-9._-]+$/.test(username)||pass.length<6)return say("تحقق من الاسم واسم المستخدم وكلمة المرور.",true);
+    if(role==="teacher"?!classes.length:!children.length)return say(role==="teacher"?"حدد شعبة المدرس.":"اختر أبناء ولي الأمر.",true);
+    // تطبيق ثانوي كي لا يخرج المدير من حسابه
+    const temp=initializeApp(config,"temp"+Date.now());
+    try{
+      const tAuth=getAuth(temp);
+      const cred=await createUserWithEmailAndPassword(tAuth,email(username),pass);
+      await setDoc(doc(db,"users",cred.user.uid),{role,name,username,classes:role==="teacher"?classes:[],children:role==="parent"?children:[]});
+      await signOut(tAuth);
+    }finally{await deleteApp(temp)}
+    await admin(); say("تم إنشاء الحساب.");
+  });
+  on(".delS",async el=>{
+    if(!confirm("حذف الطالب وكل سجلاته نهائياً؟"))return;
+    const rs=await list("records",where("sid","==",el.dataset.id));
+    await Promise.all(rs.map(r=>deleteDoc(doc(db,"records",r.id))));
+    await deleteDoc(doc(db,"students",el.dataset.id));
+    if(child===el.dataset.id)child="";
+    await admin(); say("تم الحذف.");
+  });
+  on(".delU",async el=>{if(confirm("إيقاف هذا الحساب؟")){await deleteDoc(doc(db,"users",el.dataset.id));await admin();say("تم إيقاف الحساب.")}});
+}
+</script>
+</body>
+</html>
